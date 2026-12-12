@@ -118,6 +118,18 @@ static float g_deci_cutoff = 23000.0f / 22050.0f;
 void deci_setup(int32_t len, float beta, float cutoff_ratio) {
     g_deci_len = len; g_deci_beta = beta; g_deci_cutoff = cutoff_ratio;
 }
+// Post-AGC modulator input scale (low-drive, 2026-12-12; same
+// mechanism as LilinMac v0.4.1/v0.4.14). 1.0 = exact identity;
+// player v11 / extension v7.1.0 glue sets 0.5 permanently and
+// applies x1.8 makeup after decimation (net -0.92 dB). Applied
+// post-AGC so AGC/exciter character and detector levels are
+// unchanged; only the modulator drive drops. At drive 1.0 the
+// AGC expansion pushes the modulator input past 1.0 and the
+// 1-bit loop saturates into clamp-engagement click pulses
+// (decimation_click_report.md); drive 0.5 cuts that HF residue
+// by ~29 dB.
+static float g_input_scale = 1.0f;
+void lilin_set_input_scale(float scale) { g_input_scale = scale; }
 #define DECI_LEN g_deci_len
 static size_t DECI2_PTR, BITH_L, BITH_R;
 static int32_t g_bitPos = 0;
@@ -357,7 +369,8 @@ void lilin_process_simd(int32_t len, float expansionDepth, float exciteAmount) {
     for (int32_t i = 0; i < len; i++) {
         v_lastGain = v_lastGain + (v_currentGain - v_lastGain) * splat(0.005f);
         f32x4 v_in = pack2(ld_f32(LILIN_INPUT_L + (size_t)i * 4),
-                           ld_f32(LILIN_INPUT_R + (size_t)i * 4)) * v_lastGain;
+                           ld_f32(LILIN_INPUT_R + (size_t)i * 4)) * v_lastGain
+                      * splat(g_input_scale);
         st_f32(HIST_L + (size_t)writePos_L * 4, lane(v_in, 0));
         st_f32(HIST_R + (size_t)writePos_R * 4, lane(v_in, 1));
         int32_t nPL = writePos_L, nPR = writePos_R;

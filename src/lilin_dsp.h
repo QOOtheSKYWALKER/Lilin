@@ -19,5 +19,8 @@ uint8_t *lilin_memory(void);
 void lilin_init(int32_t taps, int32_t oversample, float sampleRate);
 void lilin_reset_state(void);
 void lilin_process_simd(int32_t len, float expansionDepth, float exciteAmount);
+// Post-AGC modulator input scale (1.0 = identity). Low-drive
+// builds set 0.5 and apply makeup gain after decimation.
+void lilin_set_input_scale(float scale);
 
 #endif

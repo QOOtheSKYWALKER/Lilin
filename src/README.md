@@ -1,12 +1,13 @@
 # Lilin DSP ソース
 
-現行エンジン（プレイヤーv10／拡張機能v7.0.2）のCソースです。
+現行エンジン（プレイヤーv11／拡張機能v7.1.0）のCソースです。
 
 - `lilin_w5.c` / `lilin_dsp.h` — DSP本体
   （5段ΔΣ、ハードクランプ±10、2段カスケード補間、AGC、エキサイター）
-- `lilin_glue_v10.c` — プレイヤー用グルー
-  （NTFゼロDC配置、W5=0.24、デシメーション条件を固定）
-- `lilin_glue_ext6.c` — 拡張機能用グルー
+- `lilin_glue_v11.c` — プレイヤー用グルー
+  （NTFゼロDC配置、W5=0.24、デシメーション条件を固定。
+  低駆動0.5＋メイクアップ×1.8とNaN/Inf対策を含む）
+- `lilin_glue_ext7.c` — 拡張機能用グルー
   （上記に加え、AGCモード切替とレベリングモード）
 
 ## ビルド
@@ -23,7 +24,7 @@ wasi-sdk（clang）でWasmを生成します。
 clang --target=wasm32-wasi -O3 -msimd128 -ffp-contract=off \
   -mexec-model=reactor -Wl,--export-memory \
   -Wl,--initial-memory=2097152 -Wl,--max-memory=2097152 \
-  -o lilin_player.wasm lilin_w5.c lilin_glue_v10.c -lm
+  -o lilin_player.wasm lilin_w5.c lilin_glue_v11.c -lm
 ```
 
 `-ffp-contract=off` は必須です（mul+addをFMAに融合すると数値が
