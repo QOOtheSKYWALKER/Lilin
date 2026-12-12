@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- Lilin icon: beamed sixteenth notes (U+266C motif), original geometry.
+       Rounded-square background; glyph knocked out (transparent).
+       Fill colors: active #8a7cf5 / idle light-mode #3a3a3a / idle dark-mode #dedede.
+       Runtime switching is done in background.js (OffscreenCanvas + Path2D),
+       mirroring Zero-G Ghost; this file is the design source. -->
+  <defs>
+    <mask id="knockout">
+      <rect x="0.6" y="0.6" width="14.8" height="14.8" rx="3.4" fill="#fff"/>
+      <g fill="#000">
+        <rect x="5.98" y="3.55" width="1.12" height="8.5"/>
+        <rect x="12.48" y="2.55" width="1.12" height="8.5"/>
+        <polygon points="5.98,3.55 13.60,2.55 13.60,4.05 5.98,5.05"/>
+        <polygon points="5.98,6.10 13.60,5.10 13.60,6.60 5.98,7.60"/>
+        <!-- Note heads: right edge of each rotated ellipse touches the
+             right edge of its stem (7.10 / 13.60), as in notation. -->
+        <ellipse cx="5.185" cy="12.05" rx="1.95" ry="1.42" transform="rotate(-16 5.185 12.05)"/>
+        <ellipse cx="11.685" cy="11.05" rx="1.95" ry="1.42" transform="rotate(-16 11.685 11.05)"/>
+      </g>
+    </mask>
+  </defs>
+  <rect x="0.6" y="0.6" width="14.8" height="14.8" rx="3.4" fill="#8a7cf5" mask="url(#knockout)"/>
+</svg>
