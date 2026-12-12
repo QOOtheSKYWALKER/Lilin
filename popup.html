@@ -1,162 +1,111 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <meta charset="UTF-8">
-    <title>Lilin DSP</title>
-    <style>
-        :root {
-            --bg: #0a0a0f;
-            --surface: rgba(255, 255, 255, 0.05);
-            --accent: #8b5cf6;
-            --accent-glow: rgba(139, 92, 246, 0.4);
-            --text: #f8fafc;
-            --text-dim: #94a3b8;
-        }
-
-        body {
-            width: 320px;
-            margin: 0;
-            padding: 24px;
-            background: var(--bg);
-            color: var(--text);
-            font-family: 'Inter', -apple-system, system-ui, sans-serif;
-            overflow: hidden;
-        }
-
-        .container {
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-        }
-
-        .header {
-            display: flex;
-            align-items: center;
-            gap: 12px;
-        }
-
-        .header h1 {
-            font-size: 20px;
-            font-weight: 700;
-            margin: 0;
-            background: linear-gradient(135deg, #fff 0%, var(--accent) 100%);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
-            letter-spacing: -0.02em;
-        }
-
-        .card {
-            background: var(--surface);
-            backdrop-filter: blur(12px);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            border-radius: 16px;
-            padding: 16px;
-            transition: all 0.3s ease;
-        }
-
-        .status-badge {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            padding: 4px 10px;
-            border-radius: 20px;
-            background: rgba(139, 92, 246, 0.1);
-            color: var(--accent);
-            font-size: 11px;
-            font-weight: 600;
-            text-transform: uppercase;
-            letter-spacing: 0.05em;
-        }
-
-        .control-group {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-
-        .label-row {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-
-        label {
-            font-size: 13px;
-            color: var(--text-dim);
-        }
-
-        .btn-activate {
-            width: 100%;
-            padding: 14px;
-            border-radius: 12px;
-            border: none;
-            background: var(--accent);
-            color: #fff;
-            font-size: 14px;
-            font-weight: 600;
-            cursor: pointer;
-            box-shadow: 0 4px 20px var(--accent-glow);
-            transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
-        }
-
-        .btn-activate:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 6px 24px var(--accent-glow);
-        }
-
-        .btn-activate:active {
-            transform: translateY(0);
-        }
-
-        .visualizer {
-            height: 40px;
-            display: flex;
-            align-items: flex-end;
-            gap: 3px;
-            padding: 4px 0;
-        }
-
-        .bar {
-            flex: 1;
-            background: var(--accent);
-            border-radius: 2px;
-            height: 4px;
-            transition: height 0.1s ease;
-            opacity: 0.5;
-        }
-
-        .footer {
-            font-size: 11px;
-            color: var(--text-dim);
-            text-align: center;
-            margin-top: 8px;
-        }
-    </style>
+<meta charset="UTF-8">
+<title>Lilin DSP</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    width: 360px; margin: 0; padding: 22px 20px 16px;
+    background: #0f0f13; color: #f2f2f5;
+    font-family: -apple-system, 'Hiragino Sans', system-ui, sans-serif;
+  }
+  .header { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+  .logo { width: 42px; height: 42px; flex: none; display: block; }
+  .title { font-size: 23px; font-weight: 700; }
+  #status {
+    margin-left: auto; flex: none; white-space: nowrap;
+    font-size: 11px; font-weight: 700; letter-spacing: .07em;
+    padding: 5px 10px; border-radius: 999px;
+    background: rgba(150,150,165,.16); color: #a8a8b5;
+  }
+  #status.active { background: rgba(46,160,110,.18); color: #3fce8f; }
+  #status.error { background: rgba(239,68,68,.14); color: #f87171; }
+  #btnActivate {
+    width: 100%; background: #8a7cf5; color: #fff; border: none;
+    border-radius: 14px; padding: 16px; font-size: 17px;
+    font-weight: 700; cursor: pointer; margin-bottom: 20px;
+  }
+  #btnActivate:disabled { opacity: .55; cursor: default; }
+  #btnSwitch {
+    width: 100%; background: transparent; color: #a99bf7;
+    border: 1px solid #8a7cf5; border-radius: 14px; padding: 11px;
+    font-size: 14px; font-weight: 600; cursor: pointer; margin: -8px 0 16px;
+  }
+  #activeTabInfo {
+    font-size: 11px; color: #7d7d89; text-align: center; margin: -6px 0 14px;
+  }
+  .settings { display: flex; flex-direction: column; gap: 14px; }
+  .row {
+    display: flex; align-items: center;
+    justify-content: space-between; gap: 12px;
+  }
+  .label { font-size: 14px; color: #c9c9d2; }
+  .sublabel { font-size: 10.5px; color: #7d7d89; margin-top: 1px; }
+  .control { width: 172px; flex: none; }
+  select.control {
+    background: #1d1d25; color: #f2f2f5; border: 1px solid #33333f;
+    border-radius: 9px; padding: 7px 10px; font-size: 14px;
+  }
+  .segmented {
+    display: flex; background: #1d1d25; border: 1px solid #33333f;
+    border-radius: 9px; padding: 3px; gap: 2px;
+  }
+  .segmented button {
+    flex: 1; border: none; background: transparent; color: #9a9aa6;
+    border-radius: 7px; padding: 5px 0; font-size: 13px; cursor: pointer;
+  }
+  .segmented button.selected {
+    background: #8a7cf5; color: #fff; font-weight: 700;
+  }
+  .segmented.compact button { font-size: 10.5px; letter-spacing: -0.02em; }
+  .footer {
+    text-align: center; color: #7d7d89; font-size: 12.5px; margin-top: 20px;
+  }
+</style>
 </head>
 <body>
-    <div class="container">
-        <div class="header">
-            <div style="width: 32px; height: 32px; background: var(--accent); border-radius: 8px; display: flex; align-items: center; justify-content: center;">
-                <span style="font-weight: 800; font-size: 18px;">L</span>
-            </div>
-            <h1>Lilin Audio</h1>
-        </div>
+  <div class="header">
+    <img class="logo" src="public/icon.svg" alt="">
+    <div class="title">Lilin</div>
+    <span id="status">Ready to Process</span>
+  </div>
 
-        <div class="card">
-            <div class="status-badge" id="status">Ready to Process</div>
-            <div class="visualizer" id="visualizer">
-                <!-- Bars dynamic -->
-            </div>
-        </div>
+  <button id="btnActivate">Activate Lilin</button>
+  <button id="btnSwitch" style="display:none">このタブで有効化</button>
+  <div id="activeTabInfo" style="display:none"></div>
 
-        <div class="control-group">
-            <button class="btn-activate" id="btnActivate">Activate DSP</button>
-        </div>
-
-        <div class="footer">
-            5th-order ΔΣ · 128x Oversampling · SIMD
-        </div>
+  <div class="settings">
+    <div class="row">
+      <div class="label">サンプルレート</div>
+      <select id="selOversample" class="control">
+        <option value="64">×64（2.82 MHz）</option>
+        <option value="128" selected>×128（5.64 MHz）</option>
+        <option value="256">×256（11.29 MHz）</option>
+      </select>
     </div>
-    <script src="popup.js"></script>
+    <div class="row">
+      <div class="label">エキサイター</div>
+      <div class="segmented control" id="segExciter">
+        <button data-value="0">オフ</button>
+        <button data-value="0.1" class="selected">標準</button>
+        <button data-value="0.2">強</button>
+      </div>
+    </div>
+    <div class="row">
+      <div>
+        <div class="label">AGC</div>
+        <div class="sublabel">オートゲインコントロール</div>
+      </div>
+      <div class="segmented compact control" id="segAgc">
+        <button data-value="off">オフ</button>
+        <button data-value="standard" class="selected">標準</button>
+        <button data-value="leveling">レベリング</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer" id="footer">5th-order ΔΣ · 128x Oversampling · SIMD</div>
+  <script src="popup.js"></script>
 </body>
 </html>

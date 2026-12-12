@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Lilin - High Precision Delta-Sigma DSP",
-  "version": "1.0.0",
+  "version": "7.0.2",
   "description": "Browser-wide 5th-order Delta-Sigma Audio Processor",
   "permissions": [
     "tabCapture",
@@ -15,16 +15,17 @@
   "action": {
     "default_popup": "popup.html",
     "default_icon": {
-      "128": "public/icon.png"
+      "16": "public/icon-gray16.png",
+      "32": "public/icon-gray32.png"
     }
   },
   "content_security_policy": {
     "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
   },
-  "web_accessible_resources": [
-    {
-      "resources": ["processor.wasm", "processor.js"],
-      "matches": ["<all_urls>"]
-    }
-  ]
+  "icons": {
+    "16": "public/icon16.png",
+    "32": "public/icon32.png",
+    "48": "public/icon48.png",
+    "128": "public/icon128.png"
+  }
 }
