@@ -9,10 +9,6 @@
 //            'leveling' (compressor-style leveling, target -14 dBFS)
 // Exciter/AGC apply live; oversample re-initializes the engine.
 class DeltaSigmaProcessor extends AudioWorkletProcessor {
-    static get parameterDescriptors() {
-        return [{ name: 'bypass', defaultValue: 0, minValue: 0, maxValue: 1 }];
-    }
-
     constructor(options) {
         super();
         this.silenceThreshold = 0.0001;
@@ -28,8 +24,7 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
             expansionDepth: 0.2,
             exciteAmount: [0, 0.1, 0.2].includes(s.exciteAmount) ? s.exciteAmount : 0.10,
             agcMode: ['off', 'standard', 'leveling'].includes(s.agcMode)
-                ? s.agcMode
-                : (s.agcEnabled === false ? 'off' : 'standard'),
+                ? s.agcMode : 'standard',
         };
 
         this.initialized = false;
@@ -41,9 +36,7 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
                 this.params.exciteAmount = m.exciteAmount;
             }
             const newMode = ['off', 'standard', 'leveling'].includes(m.agcMode)
-                ? m.agcMode
-                : (typeof m.agcEnabled === 'boolean'
-                    ? (m.agcEnabled ? 'standard' : 'off') : null);
+                ? m.agcMode : null;
             if (newMode && newMode !== this.params.agcMode) {
                 this.params.agcMode = newMode;
                 if (this.initialized) this.applyAgcMode();
@@ -72,10 +65,7 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
 
     applyAgcMode() {
         const num = { off: 0, standard: 1, leveling: 2 }[this.params.agcMode];
-        if (this.exports.set_agc_mode) this.exports.set_agc_mode(num);
-        else if (this.exports.set_agc_enabled) {
-            this.exports.set_agc_enabled(num === 0 ? 0 : 1);
-        }
+        this.exports.set_agc_mode(num);
     }
 
     // (Re)initialize the DSP at the current oversample setting and
@@ -92,11 +82,10 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
         this.silenceFrames = 0;
     }
 
-    process(inputs, outputs, parameters) {
+    process(inputs, outputs) {
         const input = inputs[0];
         const output = outputs[0];
-        if (!this.initialized || !input || !input[0] ||
-            parameters.bypass[0] > 0.5) {
+        if (!this.initialized || !input || !input[0]) {
             if (input && input[0]) {
                 for (let c = 0; c < output.length; c++) {
                     if (output[c]) output[c].set(input[c] || input[0]);
@@ -142,17 +131,6 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
                                   this.params.exciteAmount);
         output[0].set(this.wasmOutputL);
         if (output[1]) output[1].set(this.wasmOutputR);
-
-        this.blocks++;
-        for (let i = 0; i < bufferLen; i++) {
-            const l = this.wasmOutputL[i], r = this.wasmOutputR[i];
-            this.statAcc += l * l + r * r;
-            const p = Math.max(Math.abs(l), Math.abs(r));
-            if (p > this.statPeak) this.statPeak = p;
-        }
-        this.statCount += bufferLen * 2;
-        if (this.blocks % Math.max(1, Math.round(sampleRate / 128)) === 0) {
-        }
         return true;
     }
 }

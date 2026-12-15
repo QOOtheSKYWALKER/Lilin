@@ -59,9 +59,6 @@ chrome.runtime.onMessage.addListener((message) => {
                 { type: 'settings', ...currentSettings });
         }
     }
-    if (message.type === 'STOP_DSP_STREAM') {
-        stopAudioProcessing();
-    }
     return false;
 });
 

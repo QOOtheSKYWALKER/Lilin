@@ -271,7 +271,7 @@
 
                 dspNode = new AudioWorkletNode(audioCtx, 'delta-sigma-processor', {
                     processorOptions: { wasmModule },
-                    outputChannelCount: [2]  // ← 追加
+                    outputChannelCount: [2]
                 });
 
                 mediaSource = audioCtx.createMediaElementSource(audioEl);
@@ -287,7 +287,7 @@
                 statusEl.textContent = "ERROR: Init Failed";
                 statusEl.className = "";
                 statusEl.style.color = "#ff4444";
-                audioCtx = null;  // ← 追加。次回の initLilin 呼び出しを有効にする
+                audioCtx = null;  // 次回の initLilin 呼び出しを有効にする
                 dspNode = null;
             }
         }

@@ -13,10 +13,10 @@ Lilin は、PCM音声を高倍率オーバーサンプリングし、1ビット�
 プレイヤーとChrome拡張機能が、同じ現行エンジン
 （5段ΔΣ・ハードクランプ・W5=0.24・低駆動）を共有しています。
 
-- `index.html` — スタンドアロンプレイヤー（v13）。同じフォルダの
+- `index.html` — スタンドアロンプレイヤー（v15）。同じフォルダの
   `processor.js` と `lilin.wasm` を読み込みます。ローカルファイル／
   フォルダを選択して連続再生できます
-- Chrome拡張機能（v7.3.0）— タブ音声にLilinを適用します。
+- Chrome拡張機能（v7.4.0）— タブ音声にLilinを適用します。
   `manifest.json` / `background.js` / `offscreen.html`・`offscreen.js` /
   `popup.html`・`popup.js` / `processor.js` / `public/`（アイコン）
 - `src/` — DSPエンジンのCソースとビルド手順

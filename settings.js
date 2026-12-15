@@ -5,8 +5,7 @@ function normalizeSettings(raw) {
     if (![64, 128, 256].includes(s.oversample)) s.oversample = 128;
     if (![0, 0.1, 0.2].includes(s.exciteAmount)) s.exciteAmount = 0.1;
     if (!['off', 'standard', 'leveling'].includes(s.agcMode)) {
-        s.agcMode = raw && raw.agcEnabled === false ? 'off' : 'standard';
+        s.agcMode = 'standard';
     }
-    delete s.agcEnabled;
     return s;
 }
