@@ -1,13 +1,7 @@
-// lilin_no67.c — V3 (lilin_prec3.c) with delta-sigma stages 6-7 REMOVED.
-// The loop audit (loop_audit_report.md) showed stages 6-7 are
-// functionally inert (W6=W7=0 moves no battery metric > 0.15 dB) and,
-// because i6/i7 couple only to each other and to fb, skipping their
-// computation is exactly equivalent to zeroing their weights. This
-// variant deletes the stage 6-7 state updates, their resonator coupling
-// (the -i7*b3 term), their clamp calls, and their fb terms outright, to
-// measure the actual compute saving. Everything else is lilin_prec3.c
-// unchanged (AGC, exciter, cascade interpolation, DC-zero NTF via
-// lilin_glue_v7.c, quantizer, clamp +-10 on stages 1-5, V3 decimation).
+// Lilin DSP core: 5-stage delta-sigma loop (stages 6-7 of the
+// original design were functionally inert and are omitted), AGC,
+// exciter, cascade interpolation, DC-zero NTF, 1-bit quantizer,
+// state clamp +-10, FIR decimation.
 // The i6/i7 state slots, constants and per-block load/store are kept so
 // the memory layout stays byte-identical to lilin_prec3.c; the slots
 // simply remain zero. Offline experiment (2026-12-10); NOT the shipped
@@ -125,9 +119,8 @@ void deci_setup(int32_t len, float beta, float cutoff_ratio) {
 // post-AGC so AGC/exciter character and detector levels are
 // unchanged; only the modulator drive drops. At drive 1.0 the
 // AGC expansion pushes the modulator input past 1.0 and the
-// 1-bit loop saturates into clamp-engagement click pulses
-// (decimation_click_report.md); drive 0.5 cuts that HF residue
-// by ~29 dB.
+// 1-bit loop saturates into clamp-engagement click pulses;
+// drive 0.5 removes that HF residue.
 static float g_input_scale = 1.0f;
 void lilin_set_input_scale(float scale) { g_input_scale = scale; }
 #define DECI_LEN g_deci_len
@@ -255,10 +248,12 @@ void lilin_init(int32_t taps, int32_t oversample, float sampleRate) {
     g_taps = taps;
     g_tapsMask = taps - 1;
 
-    float baseRate = (fmodf(sampleRate, 44100.0f) == 0.0f) ? 44100.0f : 48000.0f;
+    float baseRate = (fmodf(sampleRate, 44100.0f) == 0.0f ||
+                      fmodf(44100.0f, sampleRate) == 0.0f) ? 44100.0f : 48000.0f;
     float targetRate = baseRate * (float)oversample;
     int32_t raw = (int32_t)round((double)(targetRate / sampleRate));
-    g_oversample = ((raw + 3) >> 2) << 2;
+    g_oversample = ((raw + 31) >> 5) << 5;
+    if (g_oversample < 32) g_oversample = 32;
 
     size_t ptr = align16(STATE_ADDR + 200);
     HIST_L = ptr; ptr = align16(ptr + (size_t)g_taps * 4);
@@ -326,7 +321,7 @@ static void processDeltaSigmaPhase(f32x4 v_x, float exciteAmount) {
     fb = (f32x4){ fb[0] >= 0 ? 1.0f : -1.0f, fb[1] >= 0 ? 1.0f : -1.0f, 0.0f, 0.0f };
 }
 
-void lilin_process_simd(int32_t len, float expansionDepth, float exciteAmount) {
+static void process_core(int32_t len, float expansionDepth, float exciteAmount) {
     i1 = ld_128(STATE_ADDR + 0);
     i2 = ld_128(STATE_ADDR + 16);
     i3 = ld_128(STATE_ADDR + 32);
@@ -414,7 +409,11 @@ void lilin_process_simd(int32_t len, float expansionDepth, float exciteAmount) {
             }
         }
 
-        if (isnan(lane(i1, 0)) || isnan(lane(i1, 1))) {
+        if (isnan(lane(i1, 0)) || isnan(lane(i1, 1)) ||
+            isnan(lane(i2, 0)) || isnan(lane(i2, 1)) ||
+            isnan(lane(i3, 0)) || isnan(lane(i3, 1)) ||
+            isnan(lane(i4, 0)) || isnan(lane(i4, 1)) ||
+            isnan(lane(i5, 0)) || isnan(lane(i5, 1))) {
             i1 = i2 = i3 = i4 = i5 = i6 = i7 = fb = v_hpState = splat(0.0f);
         }
 
@@ -454,3 +453,200 @@ void lilin_process_simd(int32_t len, float expansionDepth, float exciteAmount) {
     st_i32(STATE_ADDR + 192, writePos_L);
     st_i32(STATE_ADDR + 196, writePos_R);
 }
+
+// --- AGC modes (unified core, 2026-12-14) ---
+// Moved verbatim from lilin_glue_ext7.c so player and extension share
+// one engine+glue; shadow trackers and state-slot poking now live
+// inside the core. Arithmetic unchanged.
+#define AGC_OFF 0
+#define AGC_STANDARD 1
+#define AGC_LEVELING 2
+#define LEV_TARGET_DB (-14.0)
+#define LEV_CORRECTION 0.85
+#define LEV_GAIN_MIN_DB (-12.0)
+#define LEV_GAIN_MAX_DB 8.0
+#define LEV_CEILING 0.89
+#define LEV_TAU_ATTACK 1.5
+#define LEV_TAU_RELEASE 4.0
+#define LEV_TAU_PEAK_RELEASE 2.0
+#define LEV_GATE_DB (-60.0)
+static int g_agc_mode = AGC_STANDARD;
+static float g_agc_sample_rate = 44100.0f;
+static double g_agc_gain = 1.0;
+static int g_lev_acquired = 0;
+static double g_lev_level_db = 0.0, g_lev_peak = 0.0, g_lev_target = 1.0;
+static int g_shadow_valid = 0;
+static float g_shadow_peak[2], g_shadow_rms[2];
+static float *slot_f32(int off){ return (float*)(g_mem+STATE_ADDR+off); }
+static void snapshot_shadow(void){
+  float *peak=slot_f32(128),*rms=slot_f32(176);
+  g_shadow_peak[0]=peak[0];g_shadow_peak[1]=peak[1];
+  g_shadow_rms[0]=rms[0];g_shadow_rms[1]=rms[1];g_shadow_valid=1;
+}
+static void restore_shadow(void){
+  if(!g_shadow_valid)return;
+  float *peak=slot_f32(128),*rms=slot_f32(176);
+  peak[0]=g_shadow_peak[0];peak[1]=g_shadow_peak[1];
+  rms[0]=g_shadow_rms[0];rms[1]=g_shadow_rms[1];
+}
+static double current_applied_gain(void){
+  if(g_agc_mode==AGC_STANDARD){float*g=slot_f32(144);return 0.5*((double)g[0]+(double)g[1]);}
+  return g_agc_gain;
+}
+float lilin_agc_gain(void){return (float)current_applied_gain();}
+void lilin_agc_reset(void){
+  g_shadow_valid=0;g_lev_acquired=0;g_lev_peak=0.0;g_lev_target=1.0;g_agc_gain=1.0;
+}
+void lilin_agc_set_sample_rate(float sr){ if(sr>0.0f)g_agc_sample_rate=sr; }
+void lilin_set_agc_mode(int32_t mode){
+  if(mode<AGC_OFF)mode=AGC_OFF;
+  if(mode>AGC_LEVELING)mode=AGC_LEVELING;
+  if(mode==g_agc_mode)return;
+  double applied=current_applied_gain();
+  if(g_agc_mode==AGC_STANDARD)snapshot_shadow();
+  if(mode==AGC_STANDARD){
+    restore_shadow();
+    float*gain=slot_f32(144);
+    gain[0]=(float)applied;gain[1]=(float)applied;gain[2]=0.0f;gain[3]=0.0f;
+  } else g_agc_gain=applied;
+  if(mode==AGC_LEVELING){
+    // Re-acquire the level from current material; a stale estimate
+    // from a previous leveling session must not set the first gain.
+    // g_agc_gain keeps the applied value for a smooth transition.
+    g_lev_acquired=0;g_lev_peak=0.0;g_lev_target=applied;
+  }
+  g_agc_mode=mode;
+}
+void lilin_agc_guard(void){
+  float*peak=slot_f32(128),*gain=slot_f32(144),*rms=slot_f32(176);
+  for(int c=0;c<2;c++){
+    if(!isfinite(peak[c]))peak[c]=0.0f;
+    if(!isfinite(gain[c]))gain[c]=0.0f;
+    if(!isfinite(rms[c]))rms[c]=0.0f;
+    if(!isfinite(g_shadow_peak[c]))g_shadow_peak[c]=0.0f;
+    if(!isfinite(g_shadow_rms[c]))g_shadow_rms[c]=0.0f;
+  }
+  if(!isfinite(g_agc_gain))g_agc_gain=1.0;
+  if(!isfinite(g_lev_level_db)||!isfinite(g_lev_peak)||!isfinite(g_lev_target)){
+    g_lev_acquired=0;g_lev_level_db=0.0;g_lev_peak=0.0;g_lev_target=1.0;
+  }
+}
+float *lilin_input_l_ptr(void){return (float*)(g_mem+LILIN_INPUT_L);}
+float *lilin_input_r_ptr(void){return (float*)(g_mem+LILIN_INPUT_R);}
+float *lilin_output_l_ptr(void){return (float*)(g_mem+LILIN_OUTPUT_L);}
+float *lilin_output_r_ptr(void){return (float*)(g_mem+LILIN_OUTPUT_R);}
+void lilin_process_simd(int32_t len,float expansionDepth,float exciteAmount){
+  if(g_agc_mode==AGC_STANDARD){process_core(len,expansionDepth,exciteAmount);return;}
+  float *inL=lilin_input_l_ptr(),*inR=lilin_input_r_ptr();
+  double accL=0.0,accR=0.0;float peakL=0.0f,peakR=0.0f;
+  for(int32_t i=0;i<len;i++){
+    float l=inL[i],r=inR[i];
+    accL+=(double)l*(double)l;accR+=(double)r*(double)r;
+    float al=fabsf(l),ar=fabsf(r);
+    if(al>peakL)peakL=al;
+    if(ar>peakR)peakR=ar;
+  }
+  float blockPeak[2]={peakL,peakR};
+  float blockRms[2]={(float)sqrt(accL/(double)len),(float)sqrt(accR/(double)len)};
+  if(!g_shadow_valid)snapshot_shadow();
+  for(int c=0;c<2;c++){
+    float prel=g_shadow_peak[c]+(blockPeak[c]-g_shadow_peak[c])*0.0001f;
+    g_shadow_peak[c]=blockPeak[c]>prel?blockPeak[c]:prel;
+    float rrel=g_shadow_rms[c]+(blockRms[c]-g_shadow_rms[c])*0.00005f;
+    g_shadow_rms[c]=blockRms[c]>rrel?blockRms[c]:rrel;
+  }
+  double target;
+  if(g_agc_mode==AGC_OFF){target=1.0;}
+  else{
+    double linkedRms=sqrt((accL+accR)/(2.0*(double)len));
+    double linkedPeak=peakL>peakR?(double)peakL:(double)peakR;
+    double levelDb=20.0*log10(linkedRms>1e-30?linkedRms:1e-30);
+    if(levelDb>=LEV_GATE_DB){
+      double dt=(double)len/(double)g_agc_sample_rate;
+      if(!g_lev_acquired){g_lev_level_db=levelDb;g_lev_acquired=1;}
+      else{
+        double tau=levelDb>g_lev_level_db?LEV_TAU_ATTACK:LEV_TAU_RELEASE;
+        double alpha=1.0-exp(-dt/tau);
+        g_lev_level_db+=(levelDb-g_lev_level_db)*alpha;
+      }
+      if(linkedPeak>=g_lev_peak)g_lev_peak=linkedPeak;
+      else{
+        double alpha=1.0-exp(-dt/LEV_TAU_PEAK_RELEASE);
+        g_lev_peak+=(linkedPeak-g_lev_peak)*alpha;
+      }
+      double gainDb=LEV_CORRECTION*(LEV_TARGET_DB-g_lev_level_db);
+      if(gainDb>LEV_GAIN_MAX_DB)gainDb=LEV_GAIN_MAX_DB;
+      if(gainDb<LEV_GAIN_MIN_DB)gainDb=LEV_GAIN_MIN_DB;
+      double peakRef=g_lev_peak>1e-30?g_lev_peak:1e-30;
+      double ceilingDb=20.0*log10(LEV_CEILING/peakRef);
+      if(ceilingDb<gainDb)gainDb=ceilingDb;
+      g_lev_target=pow(10.0,gainDb/20.0);
+    }
+    target=g_lev_target;
+  }
+  if(!(g_agc_mode==AGC_OFF&&g_agc_gain==1.0)){
+    for(int32_t i=0;i<len;i++){
+      g_agc_gain+=(target-g_agc_gain)*0.005;
+      float g=(float)g_agc_gain;inL[i]*=g;inR[i]*=g;
+    }
+    if(g_agc_mode==AGC_OFF&&fabs(g_agc_gain-1.0)<1e-6)g_agc_gain=1.0;
+  }
+  float*rms=slot_f32(176),*gain=slot_f32(144);
+  rms[0]=10.0f;rms[1]=10.0f;rms[2]=0.0f;rms[3]=0.0f;
+  gain[0]=1.0f;gain[1]=1.0f;gain[2]=0.0f;gain[3]=0.0f;
+  process_core(len,0.0f,exciteAmount);
+}
+
+// ---- Wasm ABI (absorbed from lilin_glue.c, 2026-12-15) ----
+// One engine file: AGC/exciter live in the core above; this section
+// only pins constants, sanitizes input, applies low-drive (0.5) +
+// makeup (x1.8), and exports the Wasm ABI. Player fixes standard
+// AGC / exciter / x128 in JS; extension passes user settings.
+#define PCM_DRIVE_SCALE 0.5f
+#define PCM_MAKEUP_GAIN 1.8f
+__attribute__((export_name("init")))
+void exp_init(int32_t t, int32_t o, float sr) {
+    static const float zf[3] = {10.0f, 10.0f, 10.0f};
+    static const float W[7] = {0.90f, 0.75f, 0.25f, 0.18f, 0.24f, 0.07f, 0.05f};
+    sweep_setup(zf, W, 1.0f);
+    deci_setup(4096, 12.0f, 1.0f);
+    lilin_init(t, o, sr);
+    lilin_agc_set_sample_rate(sr);
+    lilin_agc_reset();
+}
+__attribute__((export_name("resetState")))
+void exp_reset(void) { lilin_reset_state(); lilin_agc_reset(); }
+__attribute__((export_name("set_agc_mode")))
+void exp_set_agc_mode(int32_t mode) { lilin_set_agc_mode(mode); }
+__attribute__((export_name("process_simd")))
+void exp_process(int32_t len, float e, float x) {
+    if (!isfinite(e)) e = 0.2f;
+    if (!isfinite(x)) x = 0.10f;
+    if (len > LILIN_BLOCK) len = LILIN_BLOCK;
+    float *inL = lilin_input_l_ptr(), *inR = lilin_input_r_ptr();
+    for (int32_t i = 0; i < len; i++) {
+        if (!isfinite(inL[i])) inL[i] = 0.0f;
+        if (!isfinite(inR[i])) inR[i] = 0.0f;
+    }
+    lilin_agc_guard();
+    lilin_set_input_scale(PCM_DRIVE_SCALE);
+    lilin_process_simd(len, e, x);
+    lilin_set_input_scale(1.0f);
+    float *outL = lilin_output_l_ptr(), *outR = lilin_output_r_ptr();
+    for (int32_t i = 0; i < len; i++) {
+        float l = outL[i] * PCM_MAKEUP_GAIN;
+        float r = outR[i] * PCM_MAKEUP_GAIN;
+        outL[i] = l > 1.0f ? 1.0f : (l < -1.0f ? -1.0f : l);
+        outR[i] = r > 1.0f ? 1.0f : (r < -1.0f ? -1.0f : r);
+    }
+}
+__attribute__((export_name("mem_base")))
+int32_t exp_base(void) { return (int32_t)(uintptr_t)lilin_memory(); }
+__attribute__((export_name("input_l_ptr")))
+int32_t exp_in_l(void) { return (int32_t)(uintptr_t)lilin_input_l_ptr(); }
+__attribute__((export_name("input_r_ptr")))
+int32_t exp_in_r(void) { return (int32_t)(uintptr_t)lilin_input_r_ptr(); }
+__attribute__((export_name("output_l_ptr")))
+int32_t exp_out_l(void) { return (int32_t)(uintptr_t)lilin_output_l_ptr(); }
+__attribute__((export_name("output_r_ptr")))
+int32_t exp_out_r(void) { return (int32_t)(uintptr_t)lilin_output_r_ptr(); }

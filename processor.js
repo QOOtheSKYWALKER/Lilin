@@ -1,4 +1,4 @@
-// Lilin AudioWorklet processor — extension v6 (AGC leveling, boost cap +8 dB).
+// Lilin AudioWorklet processor — unified player/extension.
 // Engine: current player build (5-stage ΔΣ, hard clamp, W5=0.24),
 // packaged as Wasm bytes passed in processorOptions (MV3 CSP blocks
 // Blob-URL worklets, so this file itself is packaged).
@@ -8,9 +8,6 @@
 //   agcMode: 'off' (true bypass) | 'standard' (current AGC) |
 //            'leveling' (compressor-style leveling, target -14 dBFS)
 // Exciter/AGC apply live; oversample re-initializes the engine.
-// Telemetry is posted back on init / settings change / once a second:
-//   { type: 'telemetry', sampleRate, oversample, exciteAmount,
-//     agcMode, agcGainDb, blocks, outRmsDb, outPeak }
 class DeltaSigmaProcessor extends AudioWorkletProcessor {
     static get parameterDescriptors() {
         return [{ name: 'bypass', defaultValue: 0, minValue: 0, maxValue: 1 }];
@@ -35,8 +32,6 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
                 : (s.agcEnabled === false ? 'off' : 'standard'),
         };
 
-        this.blocks = 0;
-        this.statAcc = 0; this.statPeak = 0; this.statCount = 0;
         this.initialized = false;
 
         this.port.onmessage = (e) => {
@@ -58,31 +53,10 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
                 this.params.oversample = m.oversample;
                 if (this.initialized) this.reinitEngine();
             }
-            this.postTelemetry();
         };
 
         const wasmModule = options.processorOptions.wasmModule;
         if (wasmModule) this.initWasm(wasmModule);
-    }
-
-    postTelemetry() {
-        const rms = this.statCount > 0
-            ? Math.sqrt(this.statAcc / this.statCount) : 0;
-        this.port.postMessage({
-            type: 'telemetry',
-            sampleRate,
-            oversample: this.params.oversample,
-            exciteAmount: this.params.exciteAmount,
-            agcMode: this.params.agcMode,
-            agcGainDb: (this.initialized && this.exports.agc_gain)
-                ? 20 * Math.log10(Math.max(this.exports.agc_gain(), 1e-9))
-                : 0,
-            initialized: this.initialized,
-            blocks: this.blocks,
-            outRmsDb: rms > 0 ? 20 * Math.log10(rms) : -Infinity,
-            outPeak: this.statPeak,
-        });
-        this.statAcc = 0; this.statPeak = 0; this.statCount = 0;
     }
 
     async initWasm(module) {
@@ -93,7 +67,6 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
             this.memory = this.exports.memory;
             this.reinitEngine();
             this.initialized = true;
-            this.postTelemetry();
         } catch (e) { console.error("Lilin Init Error:", e); }
     }
 
@@ -111,11 +84,10 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
         this.exports.init(this.params.taps, this.params.oversample,
                           sampleRate || 44100);
         this.applyAgcMode();
-        const base = this.exports.mem_base();
-        this.wasmInputL = new Float32Array(this.memory.buffer, base + 8192, 128);
-        this.wasmInputR = new Float32Array(this.memory.buffer, base + 8704, 128);
-        this.wasmOutputL = new Float32Array(this.memory.buffer, base + 9216, 128);
-        this.wasmOutputR = new Float32Array(this.memory.buffer, base + 9728, 128);
+        this.wasmInputL = new Float32Array(this.memory.buffer, this.exports.input_l_ptr(), 128);
+        this.wasmInputR = new Float32Array(this.memory.buffer, this.exports.input_r_ptr(), 128);
+        this.wasmOutputL = new Float32Array(this.memory.buffer, this.exports.output_l_ptr(), 128);
+        this.wasmOutputR = new Float32Array(this.memory.buffer, this.exports.output_r_ptr(), 128);
         this.sleeping = false;
         this.silenceFrames = 0;
     }
@@ -126,8 +98,8 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
         if (!this.initialized || !input || !input[0] ||
             parameters.bypass[0] > 0.5) {
             if (input && input[0]) {
-                for (let c = 0; c < input.length; c++) {
-                    if (output[c]) output[c].set(input[c]);
+                for (let c = 0; c < output.length; c++) {
+                    if (output[c]) output[c].set(input[c] || input[0]);
                 }
             }
             return true;
@@ -149,8 +121,8 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
                     this.sleeping = true;
                     console.log("Lilin: Sleeping (silence detected)");
                 }
-                for (let c = 0; c < input.length; c++) {
-                    if (output[c]) output[c].set(input[c]);
+                for (let c = 0; c < output.length; c++) {
+                    if (output[c]) output[c].set(input[c] || input[0]);
                 }
                 return true;
             }
@@ -180,7 +152,6 @@ class DeltaSigmaProcessor extends AudioWorkletProcessor {
         }
         this.statCount += bufferLen * 2;
         if (this.blocks % Math.max(1, Math.round(sampleRate / 128)) === 0) {
-            this.postTelemetry();
         }
         return true;
     }

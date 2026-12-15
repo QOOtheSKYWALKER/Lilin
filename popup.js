@@ -2,18 +2,6 @@
 // Settings persist in chrome.storage.local under 'lilinSettings' and
 // are pushed to the running DSP via the background worker
 // (SETTINGS_UPDATE -> offscreen -> worklet port).
-const DEFAULT_SETTINGS = { oversample: 128, exciteAmount: 0.1, agcMode: 'standard' };
-const AGC_MODES = ['off', 'standard', 'leveling'];
-
-// Migrate v4 boolean agcEnabled (true -> standard, false -> off).
-function normalizeSettings(raw) {
-    const s = { ...DEFAULT_SETTINGS, ...(raw || {}) };
-    if (!raw || !AGC_MODES.includes(raw.agcMode)) {
-        s.agcMode = raw && raw.agcEnabled === false ? 'off' : 'standard';
-    }
-    delete s.agcEnabled;
-    return s;
-}
 
 document.addEventListener('DOMContentLoaded', async () => {
     const btnActivate = document.getElementById('btnActivate');
@@ -30,7 +18,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const currentTabId = currentTab ? currentTab.id : null;
 
     // --- settings ---
-    let settings = { ...DEFAULT_SETTINGS };
+    let settings = { ...LILIN_DEFAULT_SETTINGS };
     try {
         const s = await chrome.storage.local.get('lilinSettings');
         if (s.lilinSettings) settings = normalizeSettings(s.lilinSettings);
@@ -90,7 +78,8 @@ document.addEventListener('DOMContentLoaded', async () => {
         const mine = active && state.tabId === currentTabId;
         status.className = '';
         if (state.error) {
-            status.textContent = '状態を取得できませんでした';
+            status.textContent = typeof state.error === 'string'
+                ? state.error : '状態を取得できませんでした';
             status.classList.add('error');
         } else if (active) {
             status.textContent = 'DSP ACTIVE';

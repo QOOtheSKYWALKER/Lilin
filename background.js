@@ -3,18 +3,21 @@ let activeTabId = null;
 let pendingStreamId = null;
 let offscreenReady = false;
 let readyWaiters = [];
+let lastError = null;
 
 // Service workers are killed and restarted by Chrome; keep the capture
 // state in chrome.storage.session so STATUS_QUERY stays truthful.
 async function restoreState() {
     try {
-        const s = await chrome.storage.session.get(['lilinCapturing', 'lilinTabId']);
+        const s = await chrome.storage.session.get(
+            ['lilinCapturing', 'lilinTabId', 'lilinLastError']);
         isCapturing = !!s.lilinCapturing;
         activeTabId = s.lilinTabId ?? null;
+        lastError = s.lilinLastError ?? null;
     } catch (e) {}
 }
 async function saveState() {
-    try { await chrome.storage.session.set({ lilinCapturing: isCapturing, lilinTabId: activeTabId }); } catch (e) {}
+    try { await chrome.storage.session.set({ lilinCapturing: isCapturing, lilinTabId: activeTabId, lilinLastError: lastError }); } catch (e) {}
 }
 restoreState();
 
@@ -40,6 +43,18 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
   if (message.type === 'OFFSCREEN_READY') { notifyReady(); return false; }
 
+  if (message.type === 'DSP_START_FAILED') {
+    (async () => {
+        const prevTabId = activeTabId;
+        isCapturing = false; activeTabId = null;
+        lastError = '起動に失敗しました。もう一度お試しください';
+        await saveState();
+        if (prevTabId != null) updateIcon(prevTabId, false);
+        refreshIcons();
+    })();
+    return false;
+  }
+
   if (message.type === 'SETTINGS_UPDATE') {
     // Popup already persisted to chrome.storage.local; forward to the
     // offscreen document if DSP is running (it no-ops otherwise).
@@ -48,13 +63,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         settings: message.settings,
     }).catch(() => {});
     sendResponse({ ok: true });
-    return false;
-  }
-
-  if (message.type === 'TELEMETRY') {
-    // Latest worklet telemetry, kept for status/diagnostics.
-    chrome.storage.session.set({ lilinTelemetry: message.telemetry })
-        .catch(() => {});
     return false;
   }
 
@@ -68,7 +76,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.type === 'STATUS_QUERY') {
-    restoreState().then(() => sendResponse({ active: isCapturing, tabId: activeTabId }));
+    restoreState().then(() => sendResponse({ active: isCapturing, tabId: activeTabId, error: isCapturing ? null : lastError }));
     return true;
   }
 
@@ -76,9 +84,14 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     (async () => {
         activeTabId = message.tabId;
         isCapturing = true;
+        lastError = null;
         await saveState();
         const ok = await startDspProcess(message.tabId);
-        if (!ok) { isCapturing = false; activeTabId = null; await saveState(); }
+        if (!ok) {
+            isCapturing = false; activeTabId = null;
+            lastError = '起動に失敗しました。もう一度お試しください';
+            await saveState();
+        }
         refreshIcons();
         sendResponse({ ok, active: isCapturing, tabId: activeTabId });
     })();
